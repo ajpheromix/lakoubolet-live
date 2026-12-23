@@ -6,7 +6,7 @@
 //   drawanalytics (50) live within minutes for NY / GA / NJ (but ~1 day late for FL — never trusted over FL official)
 //   lottizen_history (30) Québec CSV backfill (dataset updated periodically, not live)
 
-import { SCHEDULE, addDays, etDateKey, isDateStr, validNumbers } from "./lib.mjs";
+import { SCHEDULE, addDays, etDateKey, etTimeHMS, isDateStr, validNumbers } from "./lib.mjs";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
@@ -191,7 +191,17 @@ async function fetchQCOfficial() {
   const html = await fetchText(url, { "Accept-Language": "en" });
   const dateMatch = /id="dateCourante">(\d{4}-\d{2}-\d{2})</.exec(html);
   if (!dateMatch) throw new Error("QC official: current date not found");
-  const drawDate = dateMatch[1];
+  const pageDate = dateMatch[1];
+  const today = etDateKey();
+  if (pageDate !== today) return [];
+  // Loto-Québec flips the header date at midnight but keeps yesterday's balls
+  // until tonight's draw publishes (~23:00 ET; cutoff 22:30). Verified Dec 23
+  // 00:30 ET: header=2026-12-23 with Dec 22 balls 936/4161 still displayed.
+  // Pairing balls with the header date after midnight would publish yesterday's
+  // numbers as today's. Gate by ET time: at/after 22:40 the balls are today's;
+  // before that they are last night's stale balls and belong to yesterday
+  // (ingest dedupes when yesterday is already stored correctly).
+  const drawDate = etTimeHMS() >= "22:40:00" ? today : addDays(today, -1);
   const out = [];
   const blocks = [
     { gameCode: "quotidienne3", digitCount: 3, marker: "principal 206 q3" },
