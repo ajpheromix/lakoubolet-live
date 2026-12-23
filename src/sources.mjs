@@ -11,9 +11,17 @@ import { SCHEDULE, addDays, etDateKey, etTimeHMS, isDateStr, validNumbers } from
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
 async function fetchText(url, headers = {}, timeoutMs = 15000) {
-  const r = await fetch(url, { headers: { "User-Agent": UA, ...headers }, signal: AbortSignal.timeout(timeoutMs), redirect: "follow" });
-  if (!r.ok) throw new Error(`HTTP ${r.status} from ${new URL(url).hostname}`);
-  return r.text();
+  // One retry: the official lottery APIs occasionally time out on a single call.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await fetch(url, { headers: { "User-Agent": UA, ...headers }, signal: AbortSignal.timeout(timeoutMs), redirect: "follow" });
+      if (!r.ok) throw new Error(`HTTP ${r.status} from ${new URL(url).hostname}`);
+      return await r.text();
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
 }
 
 async function fetchJson(url, headers = {}) {
