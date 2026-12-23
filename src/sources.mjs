@@ -186,28 +186,16 @@ async function fetchDrawAnalytics() {
 }
 
 // ---------------------------------------------------------------- Québec (official results page)
-async function fetchQCOfficial() {
-  const url = "https://loteries.lotoquebec.com/en/lotteries/la-quotidienne-resultats";
-  const html = await fetchText(url, { "Accept-Language": "en" });
-  const dateMatch = /id="dateCourante">(\d{4}-\d{2}-\d{2})</.exec(html);
-  if (!dateMatch) throw new Error("QC official: current date not found");
-  const pageDate = dateMatch[1];
-  const today = etDateKey();
-  if (pageDate !== today) return [];
-  // Loto-Québec flips the header date at midnight but keeps yesterday's balls
-  // until tonight's draw publishes (~23:00 ET; cutoff 22:30). Verified Dec 23
-  // 00:30 ET: header=2026-12-23 with Dec 22 balls 936/4161 still displayed.
-  // Pairing balls with the header date after midnight would publish yesterday's
-  // numbers as today's. Gate by ET time: at/after 22:40 the balls are today's;
-  // before that they are last night's stale balls and belong to yesterday
-  // (ingest dedupes when yesterday is already stored correctly).
-  const drawDate = etTimeHMS() >= "22:40:00" ? today : addDays(today, -1);
+const QC_URL = "https://loteries.lotoquebec.com/en/lotteries/la-quotidienne-resultats";
+const QC_BLOCKS = [
+  { gameCode: "quotidienne3", digitCount: 3, marker: "principal 206 q3" },
+  { gameCode: "quotidienne4", digitCount: 4, marker: "principal 207 q4" },
+];
+
+/** Parse the Quotidienne 3/4 balls out of a Loto-Québec results page. */
+function parseQCProducts(html) {
   const out = [];
-  const blocks = [
-    { gameCode: "quotidienne3", digitCount: 3, marker: "principal 206 q3" },
-    { gameCode: "quotidienne4", digitCount: 4, marker: "principal 207 q4" },
-  ];
-  for (const b of blocks) {
+  for (const b of QC_BLOCKS) {
     const startIdx = html.indexOf(b.marker);
     if (startIdx === -1) continue;
     const nextIdx = html.indexOf("lqZoneProduit principal", startIdx + 10);
@@ -222,8 +210,56 @@ async function fetchQCOfficial() {
     const segment = block.slice(numerosIdx, numerosIdx + 600);
     const tokens = [...segment.matchAll(/<span class="num">(\d)<\/span>/g)].map((m) => m[1]);
     if (tokens.length !== b.digitCount) continue;
-    const c = candidate("QC", b.gameCode, "evening", drawDate, tokens, "qc_official", 90);
-    if (c) out.push(c);
+    out.push({ gameCode: b.gameCode, numbers: tokens });
+  }
+  return out;
+}
+
+// History pages (?date=YYYY-MM-DD) are fetched at most once per date per
+// 6 h, so a long-running server stays light on Loto-Québec.
+const QC_HISTORY_TTL_MS = 6 * 60 * 60 * 1000;
+const qcHistoryCache = new Map();
+
+async function fetchQCOfficial() {
+  const html = await fetchText(QC_URL, { "Accept-Language": "en" });
+  const dateMatch = /id="dateCourante">(\d{4}-\d{2}-\d{2})</.exec(html);
+  if (!dateMatch) throw new Error("QC official: current date not found");
+  const pageDate = dateMatch[1];
+  const today = etDateKey();
+  const out = [];
+  if (pageDate === today) {
+    // Loto-Québec flips the header date at midnight but keeps yesterday's balls
+    // until tonight's draw publishes (~23:00 ET; cutoff 22:30). Verified Dec 23
+    // 00:30 ET: header=2026-12-23 with Dec 22 balls 936/4161 still displayed.
+    // Pairing balls with the header date after midnight would publish yesterday's
+    // numbers as today's. Gate by ET time: at/after 22:40 the balls are today's;
+    // before that they are last night's stale balls and belong to yesterday
+    // (ingest dedupes when yesterday is already stored correctly).
+    const drawDate = etTimeHMS() >= "22:40:00" ? today : addDays(today, -1);
+    for (const p of parseQCProducts(html)) {
+      const c = candidate("QC", p.gameCode, "evening", drawDate, p.numbers, "qc_official", 90);
+      if (c) out.push(c);
+    }
+  }
+  // Official history backfill: the results page serves any past day with
+  // ?date=YYYY-MM-DD (verified Dec 23 2026: Dec 21 returned 133 / 8309).
+  for (let i = 1; i <= 30; i++) {
+    const d = addDays(today, -i);
+    const seenAt = qcHistoryCache.get(d);
+    if (seenAt && Date.now() - seenAt < QC_HISTORY_TTL_MS) continue;
+    try {
+      const h = await fetchText(`${QC_URL}?date=${d}`, { "Accept-Language": "en" });
+      const shown = /id="dateAffichee">(\d{4}-\d{2}-\d{2})</.exec(h)?.[1];
+      if (shown !== d) continue; // page did not honour the requested date
+      for (const p of parseQCProducts(h)) {
+        const c = candidate("QC", p.gameCode, "evening", d, p.numbers, "qc_official", 90);
+        if (c) out.push(c);
+      }
+      qcHistoryCache.set(d, Date.now());
+    } catch {
+      // transient failure: retry on the next refresh
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150)); // be gentle
   }
   return out;
 }
