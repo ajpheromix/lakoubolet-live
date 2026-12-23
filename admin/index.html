@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LAKOUBOLET Admin Center</title>
+<meta name="robots" content="noindex, nofollow">
+<style>
+:root{color-scheme:dark;--bg:#080f1b;--panel:#101c2d;--border:#28384d;--soft:#16263b;--text:#f2f4f8;--muted:#a8b8cc;--gold:#eac477;--green:#6ee7ae;--amber:#efc276;--red:#ff9da4;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.5}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% -5%,#1a2c45 0,transparent 44%),var(--bg);color:var(--text)}
+.wrap{width:min(1100px,100% - 32px);margin:auto;padding:28px 0 60px}
+h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:28px 0 10px}
+.sub{color:var(--muted);font-size:14px}
+.card{border:1px solid var(--border);border-radius:14px;background:var(--panel);padding:16px;margin:12px 0}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:42px;background:var(--soft);border:1px solid var(--border);color:var(--text);font-weight:700;font-size:14px;padding:10px 15px;border-radius:10px;cursor:pointer;font:inherit}
+.btn:hover{border-color:var(--gold);color:var(--gold)}.btn.primary{background:var(--gold);border-color:var(--gold);color:#142033}
+.btn.danger:hover{border-color:var(--red);color:var(--red)}
+input,select{font:inherit;background:#0a1524;border:1px solid var(--border);border-radius:9px;color:var(--text);min-height:42px;padding:8px 11px}
+label{display:grid;gap:5px;font-size:13px;color:var(--muted);font-weight:650}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #ffffff12;vertical-align:top}
+th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.pill{display:inline-flex;padding:2px 9px;border-radius:20px;font-size:12px;font-weight:750;border:1px solid #6ee7ae45;color:var(--green);background:#6ee7ae12}
+.pill.wait{color:var(--amber);border-color:#efc27640;background:#efc27612}
+.pill.bad{color:var(--red);border-color:#ff9da440;background:#ff9da411}
+.notice{border:1px solid #eac47740;background:#eac4770a;color:#eed6a6;border-radius:11px;padding:12px 14px;font-size:14px;margin:12px 0}
+.notice.error{border-color:#ff9da466;background:#ff9da415;color:var(--red)}
+.notice[hidden]{display:none}
+.toast{position:fixed;right:20px;bottom:20px;border-radius:10px;padding:13px 17px;background:#15332b;border:1px solid #6ee7ae66;color:var(--green);max-width:calc(100% - 40px);font-size:14px}
+.toast[hidden]{display:none}
+.mono{font-variant-numeric:tabular-nums;letter-spacing:.08em;font-weight:800}
+.small{font-size:12px;color:var(--muted)}
+.slot-missing{color:#74859b}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>LAKOUBOLET Admin Center</h1>
+  <p class="sub">Live-source health, today's draw checklist, and manual corrections. Manual entries win over every automatic source and appear on the public page immediately.</p>
+
+  <div id="warn-default" class="notice" hidden>⚠ This server is using the default admin token. Set the <strong>ADMIN_TOKEN</strong> environment variable before publishing, then log in with that value.</div>
+  <div id="notice" class="notice" hidden></div>
+
+  <section id="login-card" class="card">
+    <h2 style="margin-top:0">Admin login</h2>
+    <form id="login-form" class="grid" style="grid-template-columns:minmax(220px,340px) auto">
+      <label>Admin token<input id="token" type="password" autocomplete="current-password" required placeholder="ADMIN_TOKEN value"></label>
+      <button class="btn primary" type="submit">Log in</button>
+    </form>
+    <p class="small">The token is stored only in an HttpOnly cookie on this origin. Wrong tokens are rejected by the server.</p>
+  </section>
+
+  <main id="admin-main" hidden>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <button id="refresh-now" class="btn primary" type="button">↻ Refresh all sources now</button>
+      <span id="last-refresh" class="sub"></span>
+      <button id="logout" class="btn" type="button">Log out</button>
+    </div>
+
+    <h2>Today's draws (<span id="today-date"></span> ET)</h2>
+    <div class="card" style="padding:4px 16px"><table>
+      <thead><tr><th>State</th><th>Game</th><th>Session</th><th>Draw (ET)</th><th>Result</th><th>Source</th></tr></thead>
+      <tbody id="checklist"></tbody>
+    </table></div>
+
+    <h2>Manual entry / correction</h2>
+    <div class="card">
+      <form id="entry-form" class="grid">
+        <label>Jurisdiction<select id="f-jur"><option>NY</option><option>FL</option><option>GA</option><option>NJ</option><option>QC</option></select></label>
+        <label>Game<select id="f-game"></select></label>
+        <label>Session<select id="f-session"></select></label>
+        <label>Date (ET)<input id="f-date" type="date" required></label>
+        <label>Numbers<input id="f-numbers" required inputmode="numeric" placeholder="e.g. 574 or 5-7-4"></label>
+        <button class="btn primary" type="submit">Save manual result</button>
+      </form>
+      <p class="small">Use this when a source is late (most often Québec after 10:30 PM ET) or wrong. Saving replaces the automatic result instantly. Deleting an override restores the automatic source value.</p>
+    </div>
+
+    <h2>Manual overrides in effect</h2>
+    <div class="card" style="padding:4px 16px"><table>
+      <thead><tr><th>Date</th><th>Draw</th><th>Numbers</th><th></th></tr></thead>
+      <tbody id="overrides"></tbody>
+    </table><p id="overrides-empty" class="small" style="padding:10px">None — all results are automatic right now.</p></div>
+
+    <h2>Source health</h2>
+    <div class="card" style="padding:4px 16px"><table>
+      <thead><tr><th>Source</th><th>Status</th><th>Last OK</th><th>Detail</th></tr></thead>
+      <tbody id="sources"></tbody>
+    </table></div>
+  </main>
+  <div id="toast" class="toast" hidden></div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const notice = (msg, isError) => { const n = $("notice"); n.textContent = msg; n.className = "notice" + (isError ? " error" : ""); n.hidden = !msg; };
+const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(window._tt); window._tt = setTimeout(() => t.hidden = true, 4000); };
+
+const GAMES = {
+  NY: [["numbers", "Numbers", ["midday", "evening"], 3], ["win4", "Win 4", ["midday", "evening"], 4]],
+  FL: [["pick3", "Pick 3", ["midday", "evening"], 3], ["pick4", "Pick 4", ["midday", "evening"], 4]],
+  GA: [["cash3", "Cash 3", ["midday", "evening", "night"], 3], ["cash4", "Cash 4", ["midday", "evening", "night"], 4]],
+  NJ: [["pick3", "Pick 3", ["midday", "evening"], 3], ["pick4", "Pick 4", ["midday", "evening"], 4]],
+  QC: [["quotidienne3", "La Quotidienne 3", ["evening"], 3], ["quotidienne4", "La Quotidienne 4", ["evening"], 4]],
+};
+function syncGameFields() {
+  const jur = $("f-jur").value;
+  $("f-game").innerHTML = GAMES[jur].map(([code, name]) => `<option value="${code}">${esc(name)}</option>`).join("");
+  syncSessionFields();
+}
+function syncSessionFields() {
+  const jur = $("f-jur").value;
+  const game = GAMES[jur].find((g) => g[0] === $("f-game").value) || GAMES[jur][0];
+  $("f-session").innerHTML = game[2].map((s) => `<option value="${s}">${esc(s[0].toUpperCase() + s.slice(1))}</option>`).join("");
+}
+$("f-jur").addEventListener("change", syncGameFields);
+$("f-game").addEventListener("change", syncSessionFields);
+syncGameFields();
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
+function fmtTime(iso) {
+  if (!iso) return "never";
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }).format(new Date(iso)) + " ET";
+}
+
+async function loadStatus() {
+  try {
+    const s = await api("/api/admin/status");
+    $("login-card").hidden = true;
+    $("admin-main").hidden = false;
+    $("warn-default").hidden = !s.usingDefaultToken;
+    $("today-date").textContent = s.todayET;
+    $("f-date").value = s.todayET;
+    $("last-refresh").textContent = "Last source refresh: " + fmtTime(s.lastRefreshAt);
+    $("checklist").innerHTML = s.checklist.map((c) =>
+      `<tr><td>${esc(c.jurisdiction_code)}</td><td>${esc(c.game)}</td><td>${esc(c.draw_session)}</td><td class="mono">${esc(c.draw_time.slice(0, 5))}</td>` +
+      `<td>${c.result ? `<span class="mono">${esc(c.result.split("").join(" "))}</span>` : `<span class="slot-missing">— not yet —</span>`}</td>` +
+      `<td>${c.result ? `<span class="pill">${esc(c.source)}</span>` : `<span class="pill wait">waiting</span>`}</td></tr>`).join("");
+    $("sources").innerHTML = s.sources.map((x) =>
+      `<tr><td><strong>${esc(x.label)}</strong><br><span class="small mono">${esc(x.name)}</span></td>` +
+      `<td>${x.lastError ? `<span class="pill bad">error</span>` : `<span class="pill">ok</span>`}</td>` +
+      `<td>${esc(fmtTime(x.lastOkAt))}</td><td>${esc(x.lastError || x.detail || "")}</td></tr>`).join("");
+    $("overrides-empty").hidden = s.overrides.length > 0;
+    $("overrides").innerHTML = s.overrides.map((o) =>
+      `<tr><td class="mono">${esc(o.draw_date)}</td>` +
+      `<td>${esc(o.jurisdiction_code)} · ${esc(o.game)} · ${esc(o.draw_session)}</td>` +
+      `<td class="mono">${esc(o.winning_numbers.join(" "))}</td>` +
+      `<td style="text-align:right"><button class="btn danger" type="button" data-del="${esc(o.jurisdiction_code)}|${esc(o.game_code)}|${esc(o.draw_session)}|${esc(o.draw_date)}">Delete override</button></td></tr>`).join("");
+    notice("");
+  } catch (e) {
+    $("admin-main").hidden = true;
+    $("login-card").hidden = false;
+    notice("Not logged in — enter the admin token above. (" + e.message + ")", false);
+  }
+}
+
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/admin/login", { method: "POST", body: JSON.stringify({ token: $("token").value }) });
+    toast("Logged in");
+    loadStatus();
+  } catch (err) { notice(err.message, true); }
+});
+$("logout").addEventListener("click", () => {
+  document.cookie = "lakou_admin=; Path=/; Max-Age=0";
+  location.reload();
+});
+$("refresh-now").addEventListener("click", async () => {
+  $("refresh-now").disabled = true;
+  try {
+    const r = await api("/api/admin/refresh", { method: "POST", body: "{}" });
+    toast(`Sources refreshed — ${r.today}: ${r.results} verified draws stored (last 30 days)`);
+    await loadStatus();
+  } catch (e) { notice(e.message, true); }
+  $("refresh-now").disabled = false;
+});
+$("entry-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("/api/admin/result", { method: "POST", body: JSON.stringify({
+      jurisdiction_code: $("f-jur").value, game_code: $("f-game").value,
+      draw_session: $("f-session").value, draw_date: $("f-date").value,
+      numbers: $("f-numbers").value,
+    }) });
+    toast(`Saved: ${r.result.jurisdiction_code} ${r.result.game} ${r.result.draw_session} = ${r.result.winning_numbers.join("")} — now live`);
+    await loadStatus();
+  } catch (err) { notice(err.message, true); }
+});
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-del]");
+  if (!btn) return;
+  const [jur, game, session, date] = btn.dataset.del.split("|");
+  try {
+    await api(`/api/admin/result?jurisdiction_code=${jur}&game_code=${game}&draw_session=${session}&draw_date=${date}`, { method: "DELETE" });
+    toast("Override deleted — automatic source value restored");
+    await loadStatus();
+  } catch (err) { notice(err.message, true); }
+});
+
+loadStatus();
+</script>
+</body>
+</html>
