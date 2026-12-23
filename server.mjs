@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  SCHEDULE, SLOT_BY_KEY, addDays, etDateKey, inDrawWindow, isDateStr,
+  SCHEDULE, SLOT_BY_KEY, addDays, etDateKey, etTimeHMS, inDrawWindow, isDateStr,
   parseDigitInput, rowKey, todayET, validNumbers,
 } from "./src/lib.mjs";
 import { SOURCES } from "./src/sources.mjs";
@@ -128,6 +128,10 @@ async function refreshAll(reason = "tick") {
         for (const c of candidates) {
           const outcome = ingest(c);
           if (outcome === "added" || outcome === "corrected" || outcome === "confirmed") accepted++;
+          if (outcome === "added" || outcome === "corrected") {
+            const r = store.get(rowKey(c));
+            if (r && recentlyDrawn(r)) queueTelegram(r);
+          }
         }
         h.lastOkAt = new Date().toISOString();
         h.lastError = null;
@@ -214,6 +218,80 @@ function serveFile(res, filePath) {
   }
 }
 
+// ------------------------------------------------------------------ Telegram announcements
+// Posts each newly verified draw to the channel once TELEGRAM_BOT_TOKEN and
+// TELEGRAM_CHAT_ID (e.g. @Lakoubolet or a -100… id) are set. The bot must be an
+// administrator of the channel. Sent draws are remembered on disk so restarts
+// or re-seeds never re-post the same numbers.
+const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
+const TG_CHAT = process.env.TELEGRAM_CHAT_ID || "";
+const TELEGRAM_ENABLED = Boolean(TG_TOKEN && TG_CHAT);
+const SENT_FILE = join(DATA_DIR, "telegram-sent.json");
+const sentKeys = new Set(loadJson(SENT_FILE, []));
+const tgQueue = [];
+let tgWorking = false;
+
+function tgKey(r) {
+  return `${r.jurisdiction_code}|${r.game_code}|${r.draw_session}|${r.draw_date}|${r.winning_numbers.join("")}`;
+}
+function saveSent() {
+  try {
+    writeFileSync(SENT_FILE + ".tmp", JSON.stringify([...sentKeys].slice(-2000)));
+    renameSync(SENT_FILE + ".tmp", SENT_FILE);
+  } catch (e) {
+    console.error("[lakoubolet] cannot save Telegram log:", e.message);
+  }
+}
+function tgMessage(r) {
+  const session = r.draw_session[0].toUpperCase() + r.draw_session.slice(1);
+  const date = new Date(r.draw_date + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const correction = r.status === "corrected" ? " (CORRECTED)" : "";
+  return `LAKOUBOLET · ${r.jurisdiction_code} ${r.game} · ${session}\n${date}: ${r.winning_numbers.join(" ")}${correction}`;
+}
+function queueTelegram(r) {
+  if (!TELEGRAM_ENABLED) return;
+  const key = tgKey(r);
+  if (sentKeys.has(key)) return;
+  sentKeys.add(key);
+  tgQueue.push(r);
+  if (!tgWorking) void drainTelegram();
+}
+/** Only announce draws from the last hour of runtime, so a redeploy that
+ *  re-seeds history never re-posts old numbers. */
+function recentlyDrawn(r) {
+  const slot = SLOT_BY_KEY.get(`${r.jurisdiction_code}|${r.game_code}|${r.draw_session}`);
+  if (!slot || r.draw_date !== todayET()) return false;
+  const toMin = (hms) => {
+    const [h, m] = hms.split(":").map(Number);
+    return h * 60 + m;
+  };
+  const delta = toMin(etTimeHMS()) - toMin(slot.draw_time);
+  return delta >= -5 && delta <= 60;
+}
+async function drainTelegram() {
+  tgWorking = true;
+  try {
+    while (tgQueue.length) {
+      const r = tgQueue.shift();
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chat_id: TG_CHAT, text: tgMessage(r), disable_web_page_preview: true }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) console.error(`[lakoubolet] Telegram send failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+      } catch (e) {
+        console.error("[lakoubolet] Telegram send failed:", e.message);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+  } finally {
+    tgWorking = false;
+    saveSent();
+  }
+}
+
 // ------------------------------------------------------------------ Server
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
@@ -242,6 +320,7 @@ const server = createServer(async (req, res) => {
       if (path === "/api/admin/status" && req.method === "GET") {
         return sendJson(res, 200, {
           usingDefaultToken: USING_DEFAULT_TOKEN,
+          telegram: TELEGRAM_ENABLED ? { enabled: true, chat: TG_CHAT } : { enabled: false },
           lastRefreshAt: lastRefreshAt ? new Date(lastRefreshAt).toISOString() : null,
           sources: [...health.values()],
           todayET: todayET(),
@@ -252,6 +331,21 @@ const server = createServer(async (req, res) => {
       if (path === "/api/admin/refresh" && req.method === "POST") {
         await refreshAll("admin");
         return sendJson(res, 200, { ok: true, ...publicResultsSummary() });
+      }
+      if (path === "/api/admin/telegram-test" && req.method === "POST") {
+        if (!TELEGRAM_ENABLED) return sendJson(res, 400, { error: "Telegram is not configured: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID" });
+        try {
+          const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ chat_id: TG_CHAT, text: "LAKOUBOLET test message ✅", disable_web_page_preview: true }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const body = await r.text();
+          return sendJson(res, r.ok ? 200 : 502, { ok: r.ok, status: r.status, detail: body.slice(0, 300) });
+        } catch (e) {
+          return sendJson(res, 502, { ok: false, error: e.message });
+        }
       }
       if (path === "/api/admin/result" && req.method === "POST") {
         const body = await readBody(req);
@@ -311,6 +405,7 @@ const PORT = Number(process.env.PORT || 8080);
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`[lakoubolet] http://localhost:${PORT}/  (admin: /admin)`);
   console.log(`[lakoubolet] persisted: ${store.size} results, ${overrides.size} manual override(s)`);
+  console.log(`[lakoubolet] Telegram announcements: ${TELEGRAM_ENABLED ? `ON → ${TG_CHAT}` : "off (set TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID)"}`);
   void refreshAll("boot");
 });
 

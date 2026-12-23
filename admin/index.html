@@ -54,6 +54,7 @@ th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06
   <main id="admin-main" hidden>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <button id="refresh-now" class="btn primary" type="button">↻ Refresh all sources now</button>
+      <button id="tg-test" class="btn" type="button">Send Telegram test</button>
       <span id="last-refresh" class="sub"></span>
       <button id="logout" class="btn" type="button">Log out</button>
     </div>
@@ -175,14 +176,25 @@ $("logout").addEventListener("click", () => {
   document.cookie = "lakou_admin=; Path=/; Max-Age=0";
   location.reload();
 });
-$("refresh-now").addEventListener("click", async () => {
-  $("refresh-now").disabled = true;
+$("refresh-now").addEventListener("click", async () => {  $("refresh-now").disabled = true;
   try {
     const r = await api("/api/admin/refresh", { method: "POST", body: "{}" });
     toast(`Sources refreshed — ${r.today}: ${r.results} verified draws stored (last 30 days)`);
     await loadStatus();
   } catch (e) { notice(e.message, true); }
   $("refresh-now").disabled = false;
+});
+$("tg-test").addEventListener("click", async () => {
+  $("tg-test").disabled = true;
+  try {
+    const r = await api("/api/admin/telegram-test", { method: "POST", body: "{}" });
+    toast("Telegram test sent ✅ (check the channel)");
+    return r;
+  } catch (e) {
+    notice("Telegram test failed: " + e.message, true);
+  } finally {
+    $("tg-test").disabled = false;
+  }
 });
 $("entry-form").addEventListener("submit", async (e) => {
   e.preventDefault();

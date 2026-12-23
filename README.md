@@ -61,6 +61,17 @@ After publishing, verify:
 2. The homepage shows “Live feed” and today’s count rising after each draw time (ET): GA 12:29 PM, NJ 12:59, FL 1:30, NY 2:30, GA 6:59, FL 9:45, NY 10:30, QC ~10:30+, NJ 10:57, GA night 11:34.
 3. `/admin` → log in with `ADMIN_TOKEN` → “Today's draws” checklist + source health all `ok`.
 
+## Telegram announcements (optional)
+
+When `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (e.g. `@Lakoubolet`) are set, every newly verified draw from the last hour is posted to the channel:
+
+```
+LAKOUBOLET · FL Pick 3 · Evening
+Dec 22, 2026: 6 6 2
+```
+
+Corrections are posted with `(CORRECTED)`. Sent draws are logged to `data/telegram-sent.json` so nothing is posted twice; after a redeploy the one-hour window prevents re-posting history. The bot must be an administrator of the channel. Use **Send Telegram test** in `/admin` to verify. If the variables are missing, announcements are simply off.
+
 ## Admin Center (`/admin`) — especially for Québec
 
 Log in with the `ADMIN_TOKEN`. You get:
